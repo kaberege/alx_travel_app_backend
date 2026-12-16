@@ -13,6 +13,7 @@ from rest_framework.response import Response
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.parsers import MultiPartParser, FormParser
+from rest_framework.exceptions import ValidationError
 from drf_yasg.utils import swagger_auto_schema
 from drf_yasg import openapi
 
@@ -169,6 +170,29 @@ class ListingViewSet(viewsets.ModelViewSet):
         # status should be read only on serialization
         listing = serializer.save(host=self.request.user)
         logger.info(f"New listing '{listing.name}' ({listing.pk}) created by Host {self.request.user.pk}")
+    
+    def perform_update(self, serializer):
+        if serializer.instance.status == 'archived':
+            logger.warning(
+                f"[Listings] Blocked edit attempt on archived Listing {serializer.instance.pk} by User {self.request.user.pk}"
+            )
+            raise ValidationError(
+                {"detail": "Archived listings are read-only. Restore the listing to draft before editing."}
+            )
+
+        serializer.save()
+
+     def perform_destroy(self, instance):
+        # Never allow hard deletion if financial/booking history exists
+        if instance.bookings.exists():
+            logger.warning(
+                f"[Listings] Blocked hard-delete on Listing {instance.pk} (has booking history) by User {self.request.user.pk}"
+            )
+            raise ValidationError(
+                {"detail": "Properties with booking history cannot be deleted. Archive the listing instead."}
+            )
+
+        instance.delete()   
 
     @swagger_auto_schema(
         operation_summary="List all properties",
@@ -292,6 +316,35 @@ class ListingViewSet(viewsets.ModelViewSet):
             {"detail": "Listing archived successfully.", "status": listing.status}, 
             status=status.HTTP_200_OK
         )  
+    
+    # --- RESTORE ARCHIVED LISTING ACTION ---
+    # Target: POST /api/listings/{id}/restore/
+    @swagger_auto_schema(
+        operation_summary="Restore archived property listing",
+        operation_description="Restore archived listing property and prevent restoring non-archived listings can be restored.",
+        responses={200: "Listing restored", 400: "Missing requirements", 403: "Not listing owner"}
+    )
+    @action(detail=True, methods=['post'], url_path='restore', permission_classes=[IsHostOrReadOnly])
+    def restore(self, request, pk=None):
+        listing = self.get_object()
+
+        if listing.status != 'archived':
+            return Response(
+                {"detail": "Only archived listings can be restored."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+            
+        listing.status = 'draft'
+        listing.save()
+
+        logger.info(f"Listing {listing.pk} restored to draft by Host {request.user.pk}")
+        return Response(
+            {
+                "detail": "Listing restored to draft. Review details before publishing.",
+                "status": listing.status,
+            },
+            status=status.HTTP_200_OK,
+        )
 
     # --- ACTION ENDPOINT FOR UPLOADING PROPERTY IMAGES ---
     # Target: POST /api/listings/{id}/upload_image/

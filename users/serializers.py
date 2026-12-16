@@ -74,8 +74,3 @@ class PasswordResetConfirmSerializer(serializers.Serializer):
         logger.info(f"[Serializers] Password reset token successfully validated for user ID: {user.pk}")
         attrs['user'] = user
         return attrs
-
-        #----------Notes--------
-        #- Refactor user logic for preventing defining role choices. Nb: admin
-        #- password change
-        #- reset confirm token blacklisting
