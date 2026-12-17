@@ -1,6 +1,4 @@
 import logging
-from django.conf import settings
-from django.utils import timezone
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 from django.contrib.auth import get_user_model
@@ -18,6 +16,9 @@ from .serializers import (
     PasswordResetConfirmSerializer, ChangePasswordSerializer
 )
 from .tasks import send_password_reset_email_task
+
+from .tokens import blacklist_user_refresh_tokens
+from .cookies import set_auth_cookies, clear_auth_cookies
 
 logger = logging.getLogger(__name__)
 
@@ -255,3 +256,51 @@ class UpgradeToHostView(views.APIView):
         
         logger.info(f"[Views] User ID {user.pk} successfully upgraded their role to Host.")
         return Response({"detail": "Successfully upgraded to host account.", "role": user.role}, status=status.HTTP_200_OK)
+
+class ChangePasswordView(views.APIView):
+    permission_classes = [IsAuthenticated]
+
+    @swagger_auto_schema(
+        operation_summary="Change Password",
+        operation_description="Change the authenticated user's password and revoke active refresh tokens.",
+        request_body=ChangePasswordSerializer,
+        responses={
+            200: openapi.Response("Password changed successfully"),
+            400: "Validation error",
+        },
+    )
+    def post(self, request):
+        logger.info(f"[Views] Password change requested by user ID: {request.user.pk}")
+        serializer = ChangePasswordSerializer(
+            data=request.data,
+            context={"request": request},
+        )
+
+        if not serializer.is_valid():
+            logger.warning(
+                f"[Views] Password change failed for user ID: {request.user.pk}. Errors: {serializer.errors}"
+            )
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        user = request.user
+        user.set_password(serializer.validated_data["new_password"])
+        user.save(update_fields=["password", "updated_at"])
+
+        # Revoke existing refresh tokens so old sessions cannot rotate/refresh
+        blacklist_user_refresh_tokens(user)
+
+        # Issue fresh tokens and clear/rotate auth cookies
+        refresh = RefreshToken.for_user(user)
+        access_token = str(refresh.access_token)
+
+        logger.info(f"[Views] Password changed and refresh tokens revoked for user ID: {user.pk}")
+        response = Response(
+            {
+                "message": "Password changed successfully. Please sign in again on other devices.",
+                "access": access_token,
+                "refresh": str(refresh),
+            },
+            status=status.HTTP_200_OK,
+        )
+        set_auth_cookies(response, access_token, str(refresh))
+        return response
