@@ -1,17 +1,23 @@
+import logging
 from django.conf import settings
+from django.utils import timezone
+from django.utils.encoding import force_bytes
+from django.utils.http import urlsafe_base64_encode
+from django.contrib.auth import get_user_model
+from django.contrib.auth.tokens import PasswordResetTokenGenerator
 from rest_framework import status, views
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
-from django.contrib.auth import get_user_model
-from .serializers import RegisterUserSerializer, UpdateUserSerializer, LoginUserSerializer, LogoutUserSerializer, PasswordResetRequestSerializer, PasswordResetConfirmSerializer
-from .tasks import send_password_reset_email_task
 from rest_framework_simplejwt.tokens import RefreshToken
-from django.contrib.auth.tokens import PasswordResetTokenGenerator
-from django.utils.encoding import force_bytes
-from django.utils.http import urlsafe_base64_encode
+from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
-import logging
+from .serializers import (
+    RegisterUserSerializer, UpdateUserSerializer,
+    LoginUserSerializer, LogoutUserSerializer, PasswordResetRequestSerializer,
+    PasswordResetConfirmSerializer, ChangePasswordSerializer
+)
+from .tasks import send_password_reset_email_task
 
 logger = logging.getLogger(__name__)
 
