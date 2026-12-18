@@ -16,7 +16,6 @@ from .serializers import (
     PasswordResetConfirmSerializer, ChangePasswordSerializer
 )
 from .tasks import send_password_reset_email_task
-
 from .tokens import blacklist_user_refresh_tokens
 from .cookies import set_auth_cookies, clear_auth_cookies
 
@@ -73,8 +72,10 @@ class LoginUserView(views.APIView):
         # Check for data validation
         if not serializer.is_valid():
             logger.warning(f"[Views] Login failed: Invalid data format for user: {request.data.get('email')}")
-
-            return Response({"error": "Invalid email or password"}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(
+                {"error": "Invalid email or password"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
     
         user_email = serializer.validated_data['email']
         user_password = serializer.validated_data['password']
@@ -92,19 +93,26 @@ class LoginUserView(views.APIView):
             if user.check_password(user_password):
                 # Create JWT token
                 refresh = RefreshToken.for_user(user)
-                access_token = refresh.access_token
+                access_token = str(refresh.access_token)
+                refresh_token = str(refresh)
 
                 logger.info(f"User logged in successfully: {user_email}")
-
-                # Return the tokens
-                return Response({'user_data':user_data,'access': str(access_token),'refresh': str(refresh)})
+                response = Response(
+                    {
+                        "user_data": user_data,
+                        "access": access_token,
+                        "refresh": refresh_token,
+                    },
+                    status=status.HTTP_200_OK,
+                )
+                set_auth_cookies(response, access_token, refresh_token)
+                return response
             
             logger.warning(f"[Views] Login failed: Incorrect password for user: {user_email}")
             return Response({"error": "Invalid password!"}, status=status.HTTP_400_BAD_REQUEST)
 
         except User.DoesNotExist:
             logger.warning(f"[Views] Login failed: User does not exist: {user_email}")
-
             return Response({"error": "Invalid email!"}, status=status.HTTP_400_BAD_REQUEST)
 
 # Handle user update logic
@@ -155,11 +163,16 @@ class LogoutUserView(views.APIView):
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
        
         try:
-            refresh_token = request.data["refresh"]
+            refresh_token = serializer.validated_data["refresh"]
             token = RefreshToken(refresh_token)
             token.blacklist()
             logger.info(f"[Views] User logged out successfully: {request.user.email}")
-            return Response({"message": "Successfully logged out"}, status=status.HTTP_205_RESET_CONTENT)
+            response = Response(
+                {"message": "Successfully logged out"},
+                status=status.HTTP_205_RESET_CONTENT,
+            )
+            clear_auth_cookies(response)
+            return response
         except Exception as error:
             logger.error(f"[Views] Logout failure for user ID: {request.user.pk}. Exception: {str(error)}", exc_info=True)
             return Response({"error": "Invalid token or already blacklisted"}, status=status.HTTP_400_BAD_REQUEST)
@@ -233,10 +246,17 @@ class PasswordResetConfirmView(views.APIView):
         password = serializer.validated_data['password']
         
         user.set_password(password)
-        user.save()
+        user.save(update_fields=["password", "updated_at"])
+        blacklist_user_refresh_tokens(user)
         logger.info(f"[Views] Password updated successfully for user ID: {user.pk}")
 
-        return Response({"message": "Password has been reset successfully."}, status=status.HTTP_200_OK)
+        logger.info(
+            f"[Views] Password reset and existing refresh tokens revoked for user ID: {user.pk}"
+        )
+        return Response(
+            {"message": "Password has been reset successfully."},
+            status=status.HTTP_200_OK,
+        )
 
 class UpgradeToHostView(views.APIView):
     permission_classes = [IsAuthenticated]
