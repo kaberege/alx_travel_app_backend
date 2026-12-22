@@ -237,6 +237,14 @@ DEFAULT_FROM_EMAIL = env('DEFAULT_FROM_EMAIL')
 
 FRONTEND_URL = env("FRONTEND_URL", default="http://localhost:3000")
 
+AUTH_ACCESS_COOKIE = "access_token"
+AUTH_REFRESH_COOKIE = "refresh_token"
+AUTH_COOKIE_PATH = "/"
+AUTH_REFRESH_COOKIE_PATH = "/api/auth/"
+AUTH_COOKIE_HTTPONLY = True
+AUTH_COOKIE_SECURE = not DEBUG
+AUTH_COOKIE_SAMESITE = "None" if not DEBUG else "Lax"
+
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
